@@ -85,6 +85,23 @@ pub fn choose(platform: &dyn Platform, target: &Path) -> Result<TrashDir> {
     }
 }
 
+/// `rename` that fails with `AlreadyExists` instead of replacing what is at
+/// `to`: plain `rename(2)` silently replaces a file or an empty folder that
+/// appeared after the caller checked. Filesystems without
+/// `RENAME_NOREPLACE` (`EINVAL`) get the check-then-rename fallback.
+fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Err(rustix::io::Errno::INVAL) => {
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            fs::rename(from, to)
+        }
+        r => r.map_err(std::io::Error::from),
+    }
+}
+
 /// Percent-encodes a path for a `.trashinfo` file.
 fn url_encode(p: &Path) -> String {
     let mut s = String::new();
@@ -146,7 +163,7 @@ pub(super) fn move_to(trash: &TrashDir, target: &Path, now: i64) -> Result<Trash
         f.write_all(text.as_bytes())
             .and_then(|()| f.sync_all())
             .map_err(io)?;
-        return match fs::rename(target, &files) {
+        return match rename_noreplace(target, &files) {
             Ok(()) => Ok(Trashed {
                 trash_path: files,
                 info_path: info,
@@ -154,6 +171,10 @@ pub(super) fn move_to(trash: &TrashDir, target: &Path, now: i64) -> Result<Trash
             Err(e) => {
                 #[allow(clippy::disallowed_methods)] // our own .trashinfo, just created
                 let _ = fs::remove_file(&info);
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    // Something took this name since the check; next name.
+                    continue;
+                }
                 if e.raw_os_error() == Some(rustix::io::Errno::XDEV.raw_os_error()) {
                     Err(Error::Refused(format!(
                         "{} is on another filesystem than the trash; refusing to copy",
@@ -184,9 +205,18 @@ pub(super) fn restore(trash_path: &Path, info_path: Option<&Path>, original: &Pa
             source,
         })?;
     }
-    fs::rename(trash_path, original).map_err(|source| Error::Io {
-        path: trash_path.to_path_buf(),
-        source,
+    rename_noreplace(trash_path, original).map_err(|source| {
+        if source.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::Refused(format!(
+                "{} exists again; not overwriting",
+                original.display()
+            ))
+        } else {
+            Error::Io {
+                path: trash_path.to_path_buf(),
+                source,
+            }
+        }
     })?;
     if let Some(info) = info_path {
         #[allow(clippy::disallowed_methods)] // the entry's own .trashinfo
@@ -345,6 +375,26 @@ pub(super) fn purge(entry: &TrashEntry) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// rename(2) would replace an empty folder or a file at the target;
+    /// trash moves and restores must leave both alone instead.
+    #[test]
+    fn rename_never_replaces() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        fs::create_dir(d.join("src")).unwrap();
+        fs::write(d.join("src/f"), "data").unwrap();
+        fs::create_dir(d.join("empty")).unwrap();
+        fs::write(d.join("file"), "keep").unwrap();
+        for to in ["empty", "file"] {
+            let e = rename_noreplace(&d.join("src"), &d.join(to)).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{to}");
+        }
+        assert!(d.join("src/f").exists());
+        assert_eq!(fs::read_to_string(d.join("file")).unwrap(), "keep");
+        rename_noreplace(&d.join("src"), &d.join("moved")).unwrap();
+        assert!(d.join("moved/f").exists());
+    }
 
     #[test]
     fn encodes_trashinfo_paths() {
