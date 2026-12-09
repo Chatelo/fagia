@@ -457,6 +457,70 @@ fn installed_software_refused_even_when_picked() {
     );
 }
 
+/// A folder picked by hand in the folder browser has no rule: it is never
+/// preselected, it can be trashed and undone, and the gate still refuses
+/// home itself, hidden folders in home, git work (inside or below it) and
+/// report-only trees.
+#[test]
+fn picked_folder_trashes_but_path_checks_still_refuse() {
+    let fx = Fx::new();
+    fx.file("old-stuff/notes/a.txt", 4096);
+    fx.file(".mt5/data.bin", 10);
+    fx.file("projects/app/work/b.txt", 10);
+    fx.file("py/.venv/pyvenv.cfg", 10);
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(fx.home().join("projects/app"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let pick = |rel: &str| {
+        let path = if rel.is_empty() {
+            fx.home()
+        } else {
+            fx.home().join(rel)
+        };
+        Finding::picked(path, EntryKind::Dir, 4096, 1, 0)
+    };
+    let gate = fx.gate(vec![]);
+    let mut plan = gate.plan(
+        vec![
+            pick("old-stuff"),
+            pick(""),
+            pick(".mt5"),
+            pick("projects/app/work"),
+            pick("projects"),
+            pick("py/.venv"),
+        ],
+        Mode::Trash,
+    );
+    assert!(plan.items.iter().all(|i| !i.selected), "never preselected");
+    for rel in [".mt5", "projects/app/work", "py/.venv"] {
+        assert!(item(&plan, rel).refusal.is_some(), "{rel} not refused");
+    }
+    let why = item(&plan, "projects").refusal.as_deref().unwrap_or("");
+    assert!(why.contains("git repository"), "{why}");
+    assert!(
+        plan.items
+            .iter()
+            .any(|i| i.finding.path == fx.home() && i.refusal.is_some()),
+        "home itself not refused"
+    );
+    assert!(item(&plan, "old-stuff").refusal.is_none());
+
+    let all: Vec<usize> = (0..plan.items.len()).collect();
+    plan.select(&all);
+    let res = run(&gate, &plan);
+    assert!(res.all_done(), "{:?}", res.results);
+    assert_eq!(res.results.len(), 1);
+    assert!(!fx.home().join("old-stuff").exists());
+
+    undo(gate.log(), None).unwrap();
+    assert!(fx.home().join("old-stuff/notes/a.txt").exists());
+}
+
 #[test]
 fn report_only_virtual_environment_is_hidden_and_refused() {
     let fx = Fx::new();

@@ -195,6 +195,73 @@ fn cancel_leaves_everything() {
     assert!(fx.home.join("code/api/target").exists());
 }
 
+/// Any folder under "Big folders" can be picked by hand and goes through
+/// the same plan, confirmation and gate as a suspect.
+#[test]
+fn big_folder_picked_by_hand_is_trashed() {
+    let fx = fixture();
+    let mut a = app(&fx);
+    wait_ready(&mut a);
+    let category_count = a.disk_view().unwrap().cats.len();
+    for _ in 0..category_count.saturating_sub(1) {
+        key(&mut a, KeyCode::Down);
+    }
+    key(&mut a, KeyCode::Right);
+    let videos = a
+        .items()
+        .iter()
+        .position(|i| i.path.ends_with("Videos"))
+        .unwrap();
+    for _ in 0..videos {
+        key(&mut a, KeyCode::Down);
+    }
+    assert!(screen(&a).contains("space picks it by hand"));
+    key(&mut a, KeyCode::Char(' '));
+    assert!(a.selected_bytes() >= 3 << 20);
+    // Space moves down; come back. Toggling deselects, and picking the
+    // folder again reuses its finding.
+    let back = |a: &mut App| {
+        while a.disk_view().unwrap().item > videos {
+            key(a, KeyCode::Up);
+        }
+    };
+    back(&mut a);
+    key(&mut a, KeyCode::Char(' '));
+    assert_eq!(a.selected_bytes(), 0);
+    back(&mut a);
+    key(&mut a, KeyCode::Char(' '));
+    assert_eq!(
+        a.disk_view()
+            .unwrap()
+            .findings
+            .iter()
+            .filter(|f| f.is_picked())
+            .count(),
+        1
+    );
+
+    key(&mut a, KeyCode::Char('c'));
+    until(&mut a, "the plan", |a| {
+        matches!(a.modal, Some(Modal::ConfirmClean(_)))
+    });
+    let Some(Modal::ConfirmClean(plan)) = &a.modal else {
+        panic!("no confirmation screen");
+    };
+    assert_eq!(plan.items.len(), 1);
+    assert!(plan.items[0].selected, "{:?}", plan.items[0].refusal);
+    assert!(fx.home.join("Videos/trip.mp4").exists());
+    key(&mut a, KeyCode::Char('y'));
+    until(&mut a, "the clean", |a| {
+        matches!(a.modal, Some(Modal::Info(..)))
+    });
+    assert!(!fx.home.join("Videos").exists());
+    assert!(
+        fx.home
+            .join(".local/share/Trash/files/Videos/trip.mp4")
+            .exists()
+    );
+}
+
 #[test]
 fn report_only_trees_remain_visible_in_big_folders() {
     let fx = fixture();

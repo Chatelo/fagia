@@ -9,7 +9,7 @@ pub mod safety;
 pub mod trash;
 
 use crate::disk::Scan;
-use crate::model::{EntryKind, Finding, now_epoch};
+use crate::model::{EntryKind, Finding, PICKED_RULE, now_epoch};
 use crate::paths::JsonPath;
 use crate::platform::Platform;
 use crate::rules::{Rule, RuleSet};
@@ -17,7 +17,7 @@ use crate::session::Session;
 use crate::{Error, Result};
 use log::{ActionLog, LogEntry};
 use rayon::prelude::*;
-use safety::{InUse, contained, git_state, measure, protection};
+use safety::{InUse, contained, git_state, measure, protection, repo_inside};
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -209,7 +209,31 @@ impl<'a> Gate<'a> {
         if let Some(why) = self.path_refusal(&f.path, mode == Mode::Trash, in_use) {
             return Some(why);
         }
+        if f.is_picked() {
+            return self.picked_refusal(&f.path);
+        }
         self.rules.report_only_refusal(&f.rule_id)
+    }
+
+    /// Extra checks for an item picked by hand: it has no rule of its own,
+    /// so it must not be a report-only tree that a rule recognises, nor
+    /// hold a git repository.
+    fn picked_refusal(&self, path: &Path) -> Option<String> {
+        let report_only = self
+            .rules
+            .explain(path)
+            .into_iter()
+            .filter(|c| c.matched)
+            .find_map(|c| self.rules.report_only_refusal(&c.rule_id));
+        if report_only.is_some() {
+            return report_only;
+        }
+        repo_inside(path).map(|repo| {
+            format!(
+                "holds the git repository {}; pick folders inside it instead",
+                repo.display()
+            )
+        })
     }
 
     /// The path checks every destructive action shares: containment,
@@ -295,11 +319,16 @@ impl<'a> Gate<'a> {
         if let Some(why) = self.refusal(&item.finding, mode, in_use) {
             return Err(why);
         }
-        let evidence_holds = self
-            .rules
-            .explain(&item.finding.path)
-            .iter()
-            .any(|c| c.matched && c.rule_id == *item.finding.rule_id);
+        // A hand-picked item has no rule, so no evidence to lose; the path
+        // checks above are what protect it. A configured rule that happens
+        // to share the id still gets its evidence checked.
+        let no_rule = item.finding.is_picked() && self.rules.get(PICKED_RULE).is_none();
+        let evidence_holds = no_rule
+            || self
+                .rules
+                .explain(&item.finding.path)
+                .iter()
+                .any(|c| c.matched && c.rule_id == *item.finding.rule_id);
         if !evidence_holds {
             return Err(format!(
                 "evidence for rule {} is gone",

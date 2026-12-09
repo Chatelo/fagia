@@ -84,7 +84,8 @@ pub struct Item {
     pub path: PathBuf,
     pub size: u64,
     pub stale_days: Option<u64>,
-    /// Index into the findings: only findings can be selected and cleaned.
+    /// Index into the findings: only findings (including folders picked by
+    /// hand under "Big folders") can be selected and cleaned.
     pub finding: Option<usize>,
     /// Tree node, for drilling into folders.
     pub node: Option<u32>,
@@ -102,6 +103,9 @@ pub struct DiskView {
     pub item: usize,
     pub focus: Focus,
     pub selected: HashSet<usize>,
+    /// Folders picked by hand under "Big folders": tree node to the index of
+    /// the `Finding::picked` appended to `findings` for it.
+    pub picked: HashMap<u32, usize>,
     /// Folder shown under "Big folders" (drill-down position).
     pub browse: u32,
     /// Rows of the items pane for the current category, filter and sort.
@@ -521,7 +525,8 @@ impl App {
                         let path = t.path(id);
                         let finding = (n.finding != NONE)
                             .then(|| by_path.get(path.as_path()).copied())
-                            .flatten();
+                            .flatten()
+                            .or_else(|| v.picked.get(&id).copied());
                         Item {
                             path,
                             size: n.real,
@@ -566,9 +571,8 @@ impl App {
     }
 
     pub fn selected_bytes(&self) -> u64 {
-        self.disk_view().map_or(0, |v| {
-            v.selected.iter().map(|&i| v.findings[i].reclaimable).sum()
-        })
+        self.disk_view()
+            .map_or(0, |v| v.chosen().iter().map(|f| f.reclaimable).sum())
     }
 
     pub fn handle_key(&mut self, ev: KeyEvent) {
@@ -710,6 +714,13 @@ impl App {
                 return;
             }
             (Action::Select, Focus::Items) => {
+                let browsing = v
+                    .cats
+                    .get(v.cat)
+                    .is_some_and(|c| c.kind == CatKind::BigFolders);
+                if browsing {
+                    v.pick_current();
+                }
                 if let Some(i) = v.items.get(v.item).and_then(|i| i.finding)
                     && !v.selected.remove(&i)
                 {
@@ -738,7 +749,7 @@ impl App {
             self.status = "Nothing selected: space selects items.".into();
             return;
         }
-        let chosen: Vec<Finding> = v.selected.iter().map(|&i| v.findings[i].clone()).collect();
+        let chosen: Vec<Finding> = v.chosen().into_iter().cloned().collect();
         let project = v.scan.project_protect.clone();
         let (session, root, as_root, tx) = (
             self.session.clone(),
@@ -1009,8 +1020,45 @@ impl DiskView {
             item: 0,
             focus: Focus::Categories,
             selected,
+            picked: HashMap::new(),
             browse: 0,
             items: Vec::new(),
         }
+    }
+
+    /// Gives the highlighted "Big folders" row a finding if it has none, so
+    /// it can be selected like a suspect. The gate decides what may go.
+    fn pick_current(&mut self) {
+        let Some(item) = self.items.get_mut(self.item) else {
+            return;
+        };
+        let Some(node) = item.node.filter(|_| item.finding.is_none()) else {
+            return;
+        };
+        let n = self.scan.tree.node(node);
+        let idx = *self.picked.entry(node).or_insert_with(|| {
+            self.findings.push(Finding::picked(
+                item.path.clone(),
+                EntryKind::Dir,
+                n.real,
+                n.files,
+                n.mtime,
+            ));
+            self.findings.len() - 1
+        });
+        item.finding = Some(idx);
+    }
+
+    /// The selected findings, minus any inside another selected one: picking
+    /// a folder and something within it trashes (and counts) it once.
+    pub fn chosen(&self) -> Vec<&Finding> {
+        let sel: Vec<&Finding> = self.selected.iter().map(|&i| &self.findings[i]).collect();
+        sel.iter()
+            .filter(|f| {
+                !sel.iter()
+                    .any(|o| o.path != f.path && f.path.starts_with(&o.path))
+            })
+            .copied()
+            .collect()
     }
 }

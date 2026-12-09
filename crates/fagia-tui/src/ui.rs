@@ -329,10 +329,17 @@ fn draw_disk(f: &mut Frame, app: &App, body: Rect, bottom: Rect) {
         .iter()
         .map(|i| {
             let mark = match i.finding {
+                // Yellow: picked by hand, with no evidence behind it.
                 Some(fi) if v.selected.contains(&fi) => {
-                    Span::styled("✔", Style::default().fg(Color::Green).bold())
+                    let c = if v.findings[fi].is_picked() {
+                        Color::Yellow
+                    } else {
+                        Color::Green
+                    };
+                    Span::styled("✔", Style::default().fg(c).bold())
                 }
                 Some(_) => Span::styled("○", Style::default().fg(MUTED)),
+                None if browsing => Span::styled("○", Style::default().fg(MUTED)),
                 None => Span::raw(" "),
             };
             Row::new(vec![
@@ -414,8 +421,13 @@ fn draw_disk(f: &mut Frame, app: &App, body: Rect, bottom: Rect) {
         .and_then(|i| i.finding)
         .map(|fi| {
             let f = &v.findings[fi];
+            let (sign, c) = if f.is_picked() {
+                ("! ", Color::Yellow)
+            } else {
+                ("✓ ", Color::Green)
+            };
             let mut spans = vec![
-                Span::styled("✓ ", Style::default().fg(Color::Green)),
+                Span::styled(sign, Style::default().fg(c)),
                 Span::raw(f.evidence.clone()),
             ];
             if let Some(r) = &f.regenerate {
@@ -431,10 +443,12 @@ fn draw_disk(f: &mut Frame, app: &App, body: Rect, bottom: Rect) {
             Line::from(spans)
         })
         .unwrap_or_else(|| {
-            Line::from(Span::styled(
-                "Space selects suspects; only they can be cleaned.",
-                Style::default().fg(MUTED),
-            ))
+            let hint = if browsing {
+                "No cleanup evidence: space picks it by hand (to the trash, checked first)."
+            } else {
+                "Space selects suspects; only they can be cleaned."
+            };
+            Line::from(Span::styled(hint, Style::default().fg(MUTED)))
         });
     let mut status = status_line(app, evidence);
     status.spans.insert(

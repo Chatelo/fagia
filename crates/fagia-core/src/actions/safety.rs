@@ -140,6 +140,33 @@ impl InUse {
 
 /// Real size of `path`, each inode once, without following symlinks or
 /// leaving the filesystem. Used to detect change between plan and action.
+/// The first git repository at or below `path` (same filesystem, symlinks
+/// not followed). A folder picked by hand may hold whole repositories;
+/// trashing it would take their work with it, which §9.7 forbids.
+pub fn repo_inside(path: &Path) -> Option<PathBuf> {
+    fn walk(p: &Path, dev: u64) -> Option<PathBuf> {
+        let rd = std::fs::read_dir(p).ok()?;
+        let mut dirs = Vec::new();
+        for e in rd.flatten() {
+            if e.file_name() == ".git" {
+                return Some(p.to_path_buf());
+            }
+            if let Ok(m) = std::fs::symlink_metadata(e.path())
+                && m.is_dir()
+                && m.dev() == dev
+            {
+                dirs.push(e.path());
+            }
+        }
+        dirs.iter().find_map(|d| walk(d, dev))
+    }
+    let m = std::fs::symlink_metadata(path).ok()?;
+    if !m.is_dir() {
+        return None;
+    }
+    walk(path, m.dev())
+}
+
 pub fn measure(path: &Path) -> u64 {
     fn walk(p: &Path, dev: u64, seen: &mut HashSet<(u64, u64)>) -> u64 {
         let Ok(m) = std::fs::symlink_metadata(p) else {

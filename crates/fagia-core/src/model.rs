@@ -53,6 +53,10 @@ pub struct Match {
     pub project_dir: Option<PathBuf>,
 }
 
+/// Rule id of a hand-picked item. The `@` keeps it out of the namespace of
+/// rule ids written in TOML, so no real rule can skip its evidence re-check.
+pub const PICKED_RULE: &str = "@picked";
+
 /// A classified entry plus its evidence.
 #[derive(Debug, Clone)]
 pub struct Finding {
@@ -96,6 +100,35 @@ impl Finding {
             stale_days: None,
             note: None,
         }
+    }
+
+    /// A folder or file the user chose by hand in a browser view. No rule
+    /// matched it, so it carries no evidence: never preselected, and the
+    /// gate still applies every path check (protected, installed, git,
+    /// in use) before and at action time.
+    pub fn picked(path: PathBuf, kind: EntryKind, real: u64, files: u64, mtime: i64) -> Self {
+        Self {
+            path,
+            kind,
+            rule_id: PICKED_RULE.into(),
+            category: "Picked by hand".into(),
+            evidence: "picked by hand; no regeneration evidence".into(),
+            regenerable: false,
+            regenerate: None,
+            risk: Risk::High,
+            real,
+            apparent: real,
+            files,
+            reclaimable: real,
+            mtime,
+            project_dir: None,
+            stale_days: None,
+            note: None,
+        }
+    }
+
+    pub fn is_picked(&self) -> bool {
+        &*self.rule_id == PICKED_RULE
     }
 
     /// Ranking score: large and long-untouched rises to the top.
