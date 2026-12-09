@@ -68,11 +68,15 @@ fn kill_by_pid_quits_politely() {
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1));
+        // The plan (with each refusal) goes to stdout; stderr only says
+        // that nothing may be signalled.
+        let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains(&format!("systemd service {unit}")),
-            "{}",
+            stdout.contains(&format!("systemd service {unit}")),
+            "{stdout}\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
+        assert!(String::from_utf8_lossy(&out.stderr).contains("may be signalled"));
         assert!(matches!(state(child_pid), 'S' | 'R'));
         let _ = child.kill();
         let _ = child.wait();
@@ -101,11 +105,15 @@ fn pause_and_resume_by_pid() {
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1));
+        // The plan (with each refusal) goes to stdout; stderr only says
+        // that nothing may be signalled.
+        let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains(&format!("systemd service {unit}")),
-            "{}",
+            stdout.contains(&format!("systemd service {unit}")),
+            "{stdout}\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
+        assert!(String::from_utf8_lossy(&out.stderr).contains("may be signalled"));
         assert_ne!(
             state(pid),
             'T',
