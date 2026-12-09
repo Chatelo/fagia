@@ -9,7 +9,7 @@ use crate::model::now_epoch;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Newest file time in each node's subtree, ignoring claimed folders and
 /// `.git`. Children always have larger ids than their parent, so one
@@ -30,11 +30,8 @@ pub fn subtree_newest(scan: &Scan) -> Vec<i64> {
 
 /// Unix time of the last commit touching `dir`, if it is in a git repo.
 pub fn last_commit(dir: &Path) -> Option<i64> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = crate::git::command(dir)
         .args(["log", "-1", "--format=%ct", "--", "."])
-        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .ok()?;

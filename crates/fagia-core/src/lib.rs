@@ -5,6 +5,7 @@ pub mod actions;
 pub mod config;
 pub mod disk;
 pub mod error;
+mod git;
 pub mod model;
 pub mod paths;
 pub mod platform;

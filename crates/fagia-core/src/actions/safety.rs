@@ -5,7 +5,7 @@ use crate::platform::{OpenPaths, Platform};
 use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Why `target` is protected, if it is. `anchors` (`/` and home) protect
 /// only themselves and their ancestors; every other protected path also
@@ -80,13 +80,10 @@ pub fn git_state(path: &Path) -> GitState {
     };
     let rel = path.strip_prefix(&repo).unwrap_or(path);
     let run = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(&repo)
+        crate::git::command(&repo)
             .args(args)
             .arg("--")
             .arg(rel)
-            .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
     };
@@ -142,7 +139,8 @@ impl InUse {
 /// leaving the filesystem. Used to detect change between plan and action.
 /// The first git repository at or below `path` (same filesystem, symlinks
 /// not followed). A folder picked by hand may hold whole repositories;
-/// trashing it would take their work with it, which §9.7 forbids.
+/// trashing it would take their work with it, and nothing inside a
+/// repository is cleaned unless git ignores it.
 pub fn repo_inside(path: &Path) -> Option<PathBuf> {
     fn walk(p: &Path, dev: u64) -> Option<PathBuf> {
         let rd = std::fs::read_dir(p).ok()?;
@@ -196,6 +194,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use std::fs;
+    use std::process::Command;
 
     #[test]
     fn protection_rules() {
