@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 
 /// Rotate to `actions.jsonl.1` beyond this size.
 const ROTATE_AT: u64 = 5 << 20;
+/// Rotated files kept (`.1` newest .. `.5` oldest). About 15 k entries
+/// fit in each, so `undo` and the history reach back roughly 90 k actions;
+/// only beyond that does the oldest file go.
+const KEEP: u32 = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 pub struct LogEntry {
@@ -55,6 +59,7 @@ impl LogEntry {
 #[derive(Debug, Clone)]
 pub struct ActionLog {
     path: PathBuf,
+    rotate_at: u64,
 }
 
 impl ActionLog {
@@ -63,7 +68,14 @@ impl ActionLog {
     }
 
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            rotate_at: ROTATE_AT,
+        }
+    }
+
+    fn rotated(&self, n: u32) -> PathBuf {
+        self.path.with_extension(format!("jsonl.{n}"))
     }
 
     pub fn path(&self) -> &Path {
@@ -78,24 +90,46 @@ impl ActionLog {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > ROTATE_AT) {
-            // rename() replaces the previous rotation; nothing is deleted.
-            std::fs::rename(&self.path, self.path.with_extension("jsonl.1")).map_err(io)?;
+        // The CLI and the TUI may append at once; the lock keeps rotation
+        // and the write together. Released when `lock` drops.
+        let lock = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path.with_extension("jsonl.lock"))
+            .map_err(io)?;
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(|e| io(e.into()))?;
+        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > self.rotate_at) {
+            // Shift .1 -> .2 ... -> .KEEP; the rename onto .KEEP drops the
+            // oldest file, the only history ever discarded.
+            for n in (1..KEEP).rev() {
+                let from = self.rotated(n);
+                if from.exists() {
+                    std::fs::rename(&from, self.rotated(n + 1)).map_err(io)?;
+                }
+            }
+            std::fs::rename(&self.path, self.rotated(1)).map_err(io)?;
         }
         let mut f = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)
             .map_err(io)?;
-        let line = serde_json::to_string(entry).map_err(|e| Error::Other(e.to_string()))?;
-        writeln!(f, "{line}").map_err(io)?;
+        let mut line = serde_json::to_string(entry).map_err(|e| Error::Other(e.to_string()))?;
+        line.push('\n');
+        // One write per entry: a line is never split by another writer.
+        f.write_all(line.as_bytes()).map_err(io)?;
         f.sync_data().map_err(io)
     }
 
     /// All entries, oldest first (rotated file included).
     pub fn read(&self) -> Vec<LogEntry> {
         let mut out = Vec::new();
-        for p in [self.path.with_extension("jsonl.1"), self.path.clone()] {
+        let files = (1..=KEEP)
+            .rev()
+            .map(|n| self.rotated(n))
+            .chain([self.path.clone()]);
+        for p in files {
             if let Ok(f) = std::fs::File::open(&p) {
                 out.extend(
                     BufReader::new(f)
@@ -160,5 +194,29 @@ mod tests {
         let back = log.read();
         assert_eq!(back.len(), 2);
         assert_eq!(back[0], e);
+    }
+
+    /// Rotation keeps KEEP files and reads them back oldest first.
+    #[test]
+    fn rotation_keeps_history_in_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut log = ActionLog::new(tmp.path().join("actions.jsonl"));
+        log.rotate_at = 1; // rotate before every append after the first
+        let n = KEEP as usize + 3;
+        for i in 0..n {
+            log.append(&LogEntry::new(
+                &format!("r{i}"),
+                "trash",
+                Path::new("/x"),
+                1,
+                "ok",
+            ))
+            .unwrap();
+        }
+        let runs: Vec<String> = log.read().into_iter().map(|e| e.run).collect();
+        let want: Vec<String> = (n - KEEP as usize - 1..n)
+            .map(|i| format!("r{i}"))
+            .collect();
+        assert_eq!(runs, want);
     }
 }
