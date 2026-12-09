@@ -7,8 +7,9 @@ use std::path::PathBuf;
     version,
     about = "See what is eating your disk and RAM, and reclaim it safely",
     long_about = "See what is eating your disk and RAM, and reclaim it safely.\n\n\
-        Every command is read-only except `clean`, `kill`, `pause`, `resume` and `undo`, \
-        and those always show what they will do before doing it.\n\n\
+        Every command is read-only except `clean`, `dupes --clean`, `trash --empty`, `undo`, \
+        `kill`, `pause`, `resume` and the actions confirmed in `ui`; those always show what \
+        they will do before doing it.\n\n\
         Exit codes: 0 success, 1 error, 2 invalid usage, 3 finished but some paths were \
         skipped, 4 declined at the confirmation."
 )]
