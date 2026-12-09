@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "Disk and RAM analysis, cleanup rules and the safety gate behind the fagia CLI"
 
 [dependencies]
 blake3 = "1.8.7"

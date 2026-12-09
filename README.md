@@ -57,7 +57,7 @@ Every delete goes through one gate that re-checks each item right before acting:
 
 fagia cleans evidenced project build output, never installed programs or dependency trees. Report-only paths still contribute to folder sizes but never appear as cleanable suspects:
 
-- **Disk:** home toolchains and app-data folders, dependency trees (`node_modules`, virtual environments), and package caches are report-only. Project-local build output such as Rust `target/` is a cleanable suspect when its project marker is present. The gate refuses report-only paths even if selected by hand. Other protected paths include system folders (`/usr`, `/bin`, `/etc`, `/opt`, ...), XDG data/config/cache dirs, SDK roots, and anything below `site-packages`, `bin` or `.git`. See `[installed]` and `report_only` in `rules/builtin.toml`.
+- **Disk:** home toolchains and app-data folders, dependency trees (`node_modules`, virtual environments), and package caches are report-only. Project-local build output such as Rust `target/` is a cleanable suspect when its project marker is present. The gate refuses report-only paths even if selected by hand. Other protected paths include system folders (`/usr`, `/bin`, `/etc`, `/opt`, ...), XDG data/config/cache dirs, SDK roots, and anything below `site-packages`, `bin` or `.git`. See `[installed]` and `report_only` in [`crates/fagia-core/rules/builtin.toml`](crates/fagia-core/rules/builtin.toml).
 - **RAM:** system processes, desktop services (settings daemons, input methods, keyring, portals) and anything systemd runs as a service are never signalled; `fagia kill` names the `systemctl` command instead.
 
 ## ⚙️ Configuration
@@ -88,7 +88,7 @@ cargo fmt --all
 scripts/check-platform-boundary.sh
 ```
 
-Built-in rules live in [`rules/builtin.toml`](rules/builtin.toml); benchmarks in [`docs/performance.md`](docs/performance.md). Pull requests are welcome.
+Built-in rules live in [`crates/fagia-core/rules/builtin.toml`](crates/fagia-core/rules/builtin.toml); benchmarks in [`docs/performance.md`](docs/performance.md). Pull requests are welcome.
 
 </details>
 

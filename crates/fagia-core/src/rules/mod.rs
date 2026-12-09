@@ -18,7 +18,7 @@ pub mod mem;
 
 pub use mem::{MemRule, MemRuleSpec};
 
-pub const BUILTIN: &str = include_str!("../../../../rules/builtin.toml");
+pub const BUILTIN: &str = include_str!("../../rules/builtin.toml");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "See what is eating your disk and RAM, and reclaim it safely"
+readme = "../../README.md"
+keywords = ["disk", "cleanup", "memory", "cli", "tui"]
+categories = ["command-line-utilities", "filesystem"]
 
 [dependencies]
 anyhow = "1.0.104"
