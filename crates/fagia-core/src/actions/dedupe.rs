@@ -394,7 +394,6 @@ pub fn execute(
 ) -> DedupeResult {
     let platform = gate.platform();
     let run = format!("{}-{}", now_epoch(), platform.current_pid());
-    let in_use = InUse::snapshot(platform);
     let before = platform.fs_stats(&plan.root).ok();
     let trashing = plan.mode == DedupeMode::Trash;
     let mut results = Vec::new();
@@ -425,6 +424,8 @@ pub fn execute(
                 if cancel.load(Ordering::SeqCst) {
                     return Err("interrupted".into());
                 }
+                // Taken per copy: a process may have opened it mid-run.
+                let in_use = InUse::snapshot(platform);
                 if let Some(why) = gate.path_refusal(dup, trashing, &in_use) {
                     return Err(why);
                 }
@@ -583,6 +584,39 @@ mod tests {
 
     fn data() -> Vec<u8> {
         (0..200_000u32).map(|i| (i % 241) as u8).collect()
+    }
+
+    /// A process that opens a copy midway through the run must still stop
+    /// that copy from being removed.
+    #[test]
+    fn copy_opened_after_the_run_started_is_skipped() {
+        let fx = fx();
+        let d = data();
+        put(&fx, "Documents/a.pdf", &d);
+        let copies = [
+            put(&fx, "Downloads/a.pdf", &d),
+            put(&fx, "backup/a.pdf", &d),
+        ];
+        let g = gate(&fx);
+        let p = plan(&g, &sets(&fx), &[], &opts(DedupeMode::Trash));
+        let mut child = None;
+        let res = execute(&g, &p, &AtomicBool::new(false), &mut |_| {
+            if child.is_none() {
+                let left = copies.iter().find(|c| c.exists()).unwrap();
+                child = std::process::Command::new("sleep")
+                    .arg("30")
+                    .stdin(fs::File::open(left).unwrap())
+                    .spawn()
+                    .ok();
+            }
+        });
+        let mut child = child.unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(res.results[0].outcome, ItemOutcome::Done);
+        assert_eq!(res.results[1].outcome, ItemOutcome::Skipped);
+        let why = res.results[1].detail.as_deref().unwrap();
+        assert!(why.contains("in use by process"), "{why}");
     }
 
     #[test]

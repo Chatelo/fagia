@@ -310,13 +310,10 @@ impl<'a> Gate<'a> {
 
     /// Re-checks run immediately before acting on one item: anything may
     /// have changed since the dry run.
-    fn recheck(
-        &self,
-        item: &PlanItem,
-        mode: Mode,
-        in_use: &InUse,
-    ) -> std::result::Result<(), String> {
-        if let Some(why) = self.refusal(&item.finding, mode, in_use) {
+    fn recheck(&self, item: &PlanItem, mode: Mode) -> std::result::Result<(), String> {
+        // Taken per item: a build may have started since the last one.
+        let in_use = InUse::snapshot(self.platform);
+        if let Some(why) = self.refusal(&item.finding, mode, &in_use) {
             return Err(why);
         }
         // A hand-picked item has no rule, so no evidence to lose; the path
@@ -364,7 +361,6 @@ impl<'a> Gate<'a> {
         on_item: &mut dyn FnMut(&ItemResult),
     ) -> CleanResult {
         let run = format!("{}-{}", now_epoch(), self.platform.current_pid());
-        let in_use = InUse::snapshot(self.platform);
         let before = self.platform.fs_stats(&plan.root).ok();
         let mut results = Vec::new();
         let mut interrupted = false;
@@ -386,7 +382,7 @@ impl<'a> Gate<'a> {
                 interrupted = true;
                 result.outcome = ItemOutcome::Skipped;
                 result.detail = Some("interrupted".into());
-            } else if let Err(why) = self.recheck(item, plan.mode, &in_use) {
+            } else if let Err(why) = self.recheck(item, plan.mode) {
                 result.outcome = ItemOutcome::Skipped;
                 result.detail = Some(why);
             } else {

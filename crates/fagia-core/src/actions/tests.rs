@@ -291,6 +291,34 @@ fn in_use_folder_refused() {
     assert!(why.unwrap().contains("in use by process"));
 }
 
+/// A process that starts using an item midway through the run must still
+/// stop it from being cleaned.
+#[test]
+fn folder_used_after_the_run_started_is_skipped() {
+    let fx = Fx::new();
+    let dirs = [fx.project("a"), fx.project("b")];
+    let gate = fx.gate(vec![]);
+    let plan = fx.plan(&gate, Mode::Trash);
+    let mut child = None;
+    let res = gate.execute(&plan, &AtomicBool::new(false), &mut |_| {
+        if child.is_none() {
+            let left = dirs.iter().find(|d| d.exists()).unwrap();
+            child = Command::new("sleep")
+                .arg("30")
+                .current_dir(left)
+                .spawn()
+                .ok();
+        }
+    });
+    let mut child = child.unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(res.results[0].outcome, ItemOutcome::Done);
+    assert_eq!(res.results[1].outcome, ItemOutcome::Skipped);
+    let why = res.results[1].detail.as_deref().unwrap();
+    assert!(why.contains("in use by process"), "{why}");
+}
+
 #[test]
 fn growth_since_dry_run_is_skipped() {
     let fx = Fx::new();
