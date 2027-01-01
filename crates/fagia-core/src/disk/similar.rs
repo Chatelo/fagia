@@ -649,7 +649,7 @@ fn zipped_text(path: &Path, parts: impl Fn(&str) -> bool) -> Option<String> {
     let mut out = String::new();
     for i in 0..z.len() {
         let mut f = z.by_index(i).ok()?;
-        if !parts(f.name()) || f.size() > 64 << 20 {
+        if !f.name().is_ok_and(|n| parts(&n)) || f.size() > 64 << 20 {
             continue;
         }
         let mut xml = String::new();

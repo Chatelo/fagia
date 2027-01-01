@@ -291,6 +291,34 @@ fn in_use_folder_refused() {
     assert!(why.unwrap().contains("in use by process"));
 }
 
+/// A process that starts using an item midway through the run must still
+/// stop it from being cleaned.
+#[test]
+fn folder_used_after_the_run_started_is_skipped() {
+    let fx = Fx::new();
+    let dirs = [fx.project("a"), fx.project("b")];
+    let gate = fx.gate(vec![]);
+    let plan = fx.plan(&gate, Mode::Trash);
+    let mut child = None;
+    let res = gate.execute(&plan, &AtomicBool::new(false), &mut |_| {
+        if child.is_none() {
+            let left = dirs.iter().find(|d| d.exists()).unwrap();
+            child = Command::new("sleep")
+                .arg("30")
+                .current_dir(left)
+                .spawn()
+                .ok();
+        }
+    });
+    let mut child = child.unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(res.results[0].outcome, ItemOutcome::Done);
+    assert_eq!(res.results[1].outcome, ItemOutcome::Skipped);
+    let why = res.results[1].detail.as_deref().unwrap();
+    assert!(why.contains("in use by process"), "{why}");
+}
+
 #[test]
 fn growth_since_dry_run_is_skipped() {
     let fx = Fx::new();
@@ -455,6 +483,59 @@ fn installed_software_refused_even_when_picked() {
             .is_some_and(|why| why.contains("inside")),
         "npm cache is protected"
     );
+}
+
+/// The second clean reuses the trash name the first undo freed.
+#[test]
+fn undo_works_again_after_cleaning_the_same_path_again() {
+    let fx = Fx::new();
+    let gate = fx.gate(vec![]);
+    for round in 1..=2 {
+        let target = fx.project("api");
+        assert!(run(&gate, &fx.plan(&gate, Mode::Trash)).all_done());
+        assert!(!target.exists());
+        undo(gate.log(), None).unwrap_or_else(|e| panic!("round {round}: {e}"));
+        assert!(target.exists(), "round {round}");
+        assert!(undo(gate.log(), None).is_err(), "nothing left to undo");
+    }
+}
+
+/// Once the trash is emptied its names are free again: an old run must not
+/// claim the item a newer run put under the same name.
+#[test]
+fn undo_ignores_a_run_whose_trash_name_was_reused() {
+    let fx = Fx::new();
+    let gate = fx.gate(vec![]);
+    let old = fx.project("old");
+    assert!(run(&gate, &fx.plan(&gate, Mode::Trash)).all_done());
+    let trash = fx.home().join(".local/share/Trash");
+    for d in ["files", "info"] {
+        fs::rename(trash.join(d), fx.tmp.path().join(d)).unwrap();
+    }
+    let new = fx.project("new");
+    assert!(run(&gate, &fx.plan(&gate, Mode::Trash)).all_done());
+
+    let (_, restored) = undo(gate.log(), None).unwrap();
+    assert_eq!(restored.len(), 1, "{restored:?}");
+    assert!(new.exists() && !old.exists());
+}
+
+#[test]
+fn undo_restores_a_folder_whose_name_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let fx = Fx::new();
+    let dir = fx.home().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.txt"), "a").unwrap();
+    let gate = fx.gate(vec![]);
+    let picked = Finding::picked(dir.clone(), EntryKind::Dir, 4096, 1, 0);
+    let mut plan = gate.plan(vec![picked], Mode::Trash);
+    plan.select(&[0]);
+    assert!(run(&gate, &plan).all_done());
+    assert!(!dir.exists());
+
+    undo(gate.log(), None).unwrap();
+    assert!(dir.join("a.txt").exists());
 }
 
 /// A folder picked by hand in the folder browser has no rule: it is never

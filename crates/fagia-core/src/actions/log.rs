@@ -2,7 +2,9 @@
 //! signal, so what fagia did can always be reviewed (and trashed items
 //! restored with `fagia undo`).
 
+use super::trash::Trashed;
 use crate::model::now_epoch;
+use crate::paths::JsonPath;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
@@ -31,15 +33,21 @@ pub struct LogEntry {
     /// Where a trashed item went, for restore.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trash_path: Option<String>,
+    /// Exact bytes, base64, when `trash_path` is not UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trash_path_bytes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trash_info: Option<String>,
+    /// Exact bytes, base64, when `trash_info` is not UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trash_info_bytes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
 }
 
 impl LogEntry {
     pub fn new(run: &str, action: &str, target: &Path, size: u64, outcome: &str) -> Self {
-        let j = crate::paths::JsonPath::new(target);
+        let j = JsonPath::new(target);
         Self {
             time: now_epoch(),
             run: run.to_string(),
@@ -50,10 +58,40 @@ impl LogEntry {
             outcome: outcome.to_string(),
             detail: None,
             trash_path: None,
+            trash_path_bytes: None,
             trash_info: None,
+            trash_info_bytes: None,
             pid: None,
         }
     }
+
+    /// Records where the item went, exactly, so undo can find it again.
+    pub(super) fn set_trashed(&mut self, t: &Trashed) {
+        let path = JsonPath::new(&t.trash_path);
+        let info = JsonPath::new(&t.info_path);
+        self.trash_path = Some(path.path);
+        self.trash_path_bytes = path.path_bytes;
+        self.trash_info = Some(info.path);
+        self.trash_info_bytes = info.path_bytes;
+    }
+
+    pub(super) fn exact_trash_path(&self) -> Option<PathBuf> {
+        exact(&self.trash_path, &self.trash_path_bytes)
+    }
+
+    pub(super) fn exact_trash_info(&self) -> Option<PathBuf> {
+        exact(&self.trash_info, &self.trash_info_bytes)
+    }
+}
+
+fn exact(path: &Option<String>, path_bytes: &Option<String>) -> Option<PathBuf> {
+    path.clone().map(|path| {
+        JsonPath {
+            path,
+            path_bytes: path_bytes.clone(),
+        }
+        .to_path()
+    })
 }
 
 #[derive(Debug, Clone)]

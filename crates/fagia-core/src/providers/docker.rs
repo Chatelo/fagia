@@ -99,25 +99,6 @@ fn parse_docker_size(s: &str) -> Option<u64> {
     Some((v * mult) as u64)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_system_df_json_lines() {
-        let text = r#"{"Active":"2","Reclaimable":"1.2GB (40%)","Size":"3GB","TotalCount":"7","Type":"Images"}
-{"Active":"0","Reclaimable":"0B","Size":"0B","TotalCount":"0","Type":"Containers"}
-{"Active":"1","Reclaimable":"512MB (100%)","Size":"512MB","TotalCount":"3","Type":"Build Cache"}"#;
-        let f = parse(text);
-        assert_eq!(f.len(), 2);
-        assert_eq!(f[0].real, 3_000_000_000);
-        assert_eq!(f[0].reclaimable, 1_200_000_000);
-        assert!(!f[0].regenerable);
-        assert_eq!(f[1].path, PathBuf::from("docker:build-cache"));
-        assert_eq!(parse_docker_size("12.5kB"), Some(12_500));
-    }
-}
-
 #[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
 pub struct Container {
     pub id: String,
@@ -155,4 +136,23 @@ pub fn containers(platform: &dyn crate::platform::Platform) -> Result<Vec<Contai
         .collect();
     list.sort_by_key(|c| std::cmp::Reverse(c.memory));
     Ok(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_system_df_json_lines() {
+        let text = r#"{"Active":"2","Reclaimable":"1.2GB (40%)","Size":"3GB","TotalCount":"7","Type":"Images"}
+{"Active":"0","Reclaimable":"0B","Size":"0B","TotalCount":"0","Type":"Containers"}
+{"Active":"1","Reclaimable":"512MB (100%)","Size":"512MB","TotalCount":"3","Type":"Build Cache"}"#;
+        let f = parse(text);
+        assert_eq!(f.len(), 2);
+        assert_eq!(f[0].real, 3_000_000_000);
+        assert_eq!(f[0].reclaimable, 1_200_000_000);
+        assert!(!f[0].regenerable);
+        assert_eq!(f[1].path, PathBuf::from("docker:build-cache"));
+        assert_eq!(parse_docker_size("12.5kB"), Some(12_500));
+    }
 }

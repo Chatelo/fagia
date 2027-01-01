@@ -4,7 +4,9 @@ mod common;
 
 use common::Env;
 use predicates::prelude::*;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 
 fn book() -> Vec<u8> {
@@ -73,6 +75,41 @@ fn clean_trashes_extras_and_undo_restores() {
     );
     env.cmd().args(["undo", "-y"]).assert().success();
     assert!(h.join("backup/book.pdf").exists());
+}
+
+/// The names differ only in bytes that are not UTF-8, so their lossy forms
+/// are equal: undo has to go by the exact bytes.
+#[test]
+fn undo_restores_names_that_are_not_utf8() {
+    let env = Env::new();
+    let h = env.home();
+    let first = book();
+    let second: Vec<u8> = first.iter().rev().copied().collect();
+    let names = [
+        OsStr::from_bytes(b"caf\xe9.pdf"),
+        OsStr::from_bytes(b"caf\xe8.pdf"),
+    ];
+    for d in ["Documents", "backup"] {
+        fs::create_dir(h.join(d)).unwrap();
+        fs::write(h.join(d).join(names[0]), &first).unwrap();
+        fs::write(h.join(d).join(names[1]), &second).unwrap();
+    }
+    env.cmd()
+        .args(["dupes", "--clean", "-y"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Trashed 2 of 2"));
+    assert!(names.iter().all(|n| !h.join("backup").join(n).exists()));
+
+    env.cmd().args(["undo", "-y"]).assert().success();
+    assert_eq!(fs::read(h.join("backup").join(names[0])).unwrap(), first);
+    assert_eq!(fs::read(h.join("backup").join(names[1])).unwrap(), second);
+    let info = h.join(".local/share/Trash/info");
+    assert_eq!(
+        fs::read_dir(info).unwrap().count(),
+        0,
+        "no stale .trashinfo"
+    );
 }
 
 #[test]

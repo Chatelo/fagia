@@ -14,14 +14,14 @@ infer = "0.22.0"
 jpeg-decoder = "0.3.2"
 rayon = "1.12.0"
 regex = "1.13.1"
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.5", features = ["fs", "param", "process", "system"] }
 schemars = "1.2.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "2.0.21"
 toml = "1.1.6"
-zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [lints]
 workspace = true
