@@ -1,5 +1,6 @@
 //! Drives the TUI state machine and renders to an in-memory terminal.
 
+use fagia_core::actions::safety::measure;
 use fagia_core::platform::Dirs;
 use fagia_core::platform::linux::LinuxPlatform;
 use fagia_core::session::{ScanFlags, Session};
@@ -303,7 +304,10 @@ fn report_only_trees_remain_visible_in_big_folders() {
                 a.items().iter().map(|i| &i.path).collect::<Vec<_>>()
             )
         });
-    assert_eq!(target.size, 2 << 20);
+    // Folders take blocks of their own on most filesystems (none on tmpfs),
+    // so compare with what is really on disk.
+    assert!(target.size >= 2 << 20);
+    assert_eq!(target.size, measure(&target.path));
     assert!(target.finding.is_some());
 
     key(&mut a, KeyCode::Backspace);
@@ -321,7 +325,8 @@ fn report_only_trees_remain_visible_in_big_folders() {
         .iter()
         .find(|i| i.path.ends_with("node_modules"))
         .unwrap();
-    assert_eq!(node_modules.size, 1 << 20);
+    assert!(node_modules.size >= 1 << 20);
+    assert_eq!(node_modules.size, measure(&node_modules.path));
     assert!(node_modules.finding.is_none());
     assert_eq!(a.selected_bytes(), 0);
 }
