@@ -457,6 +457,59 @@ fn installed_software_refused_even_when_picked() {
     );
 }
 
+/// The second clean reuses the trash name the first undo freed.
+#[test]
+fn undo_works_again_after_cleaning_the_same_path_again() {
+    let fx = Fx::new();
+    let gate = fx.gate(vec![]);
+    for round in 1..=2 {
+        let target = fx.project("api");
+        assert!(run(&gate, &fx.plan(&gate, Mode::Trash)).all_done());
+        assert!(!target.exists());
+        undo(gate.log(), None).unwrap_or_else(|e| panic!("round {round}: {e}"));
+        assert!(target.exists(), "round {round}");
+        assert!(undo(gate.log(), None).is_err(), "nothing left to undo");
+    }
+}
+
+/// Once the trash is emptied its names are free again: an old run must not
+/// claim the item a newer run put under the same name.
+#[test]
+fn undo_ignores_a_run_whose_trash_name_was_reused() {
+    let fx = Fx::new();
+    let gate = fx.gate(vec![]);
+    let old = fx.project("old");
+    assert!(run(&gate, &fx.plan(&gate, Mode::Trash)).all_done());
+    let trash = fx.home().join(".local/share/Trash");
+    for d in ["files", "info"] {
+        fs::rename(trash.join(d), fx.tmp.path().join(d)).unwrap();
+    }
+    let new = fx.project("new");
+    assert!(run(&gate, &fx.plan(&gate, Mode::Trash)).all_done());
+
+    let (_, restored) = undo(gate.log(), None).unwrap();
+    assert_eq!(restored.len(), 1, "{restored:?}");
+    assert!(new.exists() && !old.exists());
+}
+
+#[test]
+fn undo_restores_a_folder_whose_name_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let fx = Fx::new();
+    let dir = fx.home().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.txt"), "a").unwrap();
+    let gate = fx.gate(vec![]);
+    let picked = Finding::picked(dir.clone(), EntryKind::Dir, 4096, 1, 0);
+    let mut plan = gate.plan(vec![picked], Mode::Trash);
+    plan.select(&[0]);
+    assert!(run(&gate, &plan).all_done());
+    assert!(!dir.exists());
+
+    undo(gate.log(), None).unwrap();
+    assert!(dir.join("a.txt").exists());
+}
+
 /// A folder picked by hand in the folder browser has no rule: it is never
 /// preselected, it can be trashed and undone, and the gate still refuses
 /// home itself, hidden folders in home, git work (inside or below it) and

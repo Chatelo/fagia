@@ -466,9 +466,7 @@ pub fn execute(
                         trash::choose(platform, dup)
                             .and_then(|t| trash::move_to(&t, dup, now_epoch()))
                             .map(|t| {
-                                entry.trash_path =
-                                    Some(t.trash_path.to_string_lossy().into_owned());
-                                entry.trash_info = Some(t.info_path.to_string_lossy().into_owned());
+                                entry.set_trashed(&t);
                                 result.trash_path = Some(JsonPath::new(&t.trash_path));
                             })
                     } else if folder {

@@ -405,8 +405,7 @@ impl<'a> Gate<'a> {
                 };
                 match done {
                     Ok(t) if plan.mode == Mode::Trash => {
-                        entry.trash_path = Some(t.trash_path.to_string_lossy().into_owned());
-                        entry.trash_info = Some(t.info_path.to_string_lossy().into_owned());
+                        entry.set_trashed(&t);
                         result.trash_path = Some(JsonPath::new(&t.trash_path));
                     }
                     Ok(_) => {}
@@ -505,21 +504,26 @@ pub struct RunSummary {
     pub restorable: usize,
 }
 
+/// Trash entries `undo` can still restore, oldest first. Trash names are
+/// reused, so only the last entry about a trash path says what is there.
 fn restorable(entries: &[LogEntry]) -> Vec<&LogEntry> {
     entries
         .iter()
-        .filter(|e| e.action == "trash" && e.outcome == "ok" && e.trash_path.is_some())
+        .enumerate()
+        .filter(|(_, e)| e.action == "trash" && e.outcome == "ok")
         // Gone when the trash was emptied since.
-        .filter(|e| {
-            e.trash_path
-                .as_deref()
+        .filter(|(_, e)| {
+            e.exact_trash_path()
                 .is_some_and(|p| std::fs::symlink_metadata(p).is_ok())
         })
-        .filter(|e| {
-            !entries
-                .iter()
-                .any(|r| r.action == "restore" && r.outcome == "ok" && r.trash_path == e.trash_path)
+        .filter(|(i, e)| {
+            !entries[i + 1..].iter().any(|later| {
+                later.outcome == "ok"
+                    && later.trash_path == e.trash_path
+                    && later.trash_path_bytes == e.trash_path_bytes
+            })
         })
+        .map(|(_, e)| e)
         .collect()
 }
 
@@ -593,11 +597,12 @@ pub fn undo(log: &ActionLog, run: Option<&str>) -> Result<(String, Vec<ItemResul
             path_bytes: e.target_bytes.clone(),
         }
         .to_path();
-        let trash_path = PathBuf::from(e.trash_path.as_deref().unwrap_or_default());
-        let info = e.trash_info.as_deref().map(PathBuf::from);
+        let trash_path = e.exact_trash_path().unwrap_or_default();
+        let info = e.exact_trash_info();
         let outcome = trash::restore(&trash_path, info.as_deref(), &original);
         let mut entry = LogEntry::new(&run, "restore", &original, e.size, "ok");
         entry.trash_path = e.trash_path.clone();
+        entry.trash_path_bytes = e.trash_path_bytes.clone();
         let mut result = ItemResult {
             path: JsonPath::new(&original),
             outcome: ItemOutcome::Done,
